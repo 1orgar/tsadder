@@ -13,6 +13,8 @@ ICON_ICNS="Resources/AppIcon.icns"
 echo "🔨 Сборка TSAdder для macOS (Release)..."
 swift build -c release
 
+BIN_DIR="$(swift build -c release --show-bin-path)"
+
 mkdir -p Resources
 
 # Generate AppIcon.icns if not present but PNG is available
@@ -43,7 +45,7 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS"
 mkdir -p "${APP_BUNDLE}/Contents/Resources"
 
 # Копирование бинарника
-cp ".build/release/${APP_NAME}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+cp "${BIN_DIR}/${APP_NAME}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 
 # Копирование Info.plist
 cp "Resources/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"

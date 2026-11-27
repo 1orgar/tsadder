@@ -3,6 +3,7 @@ import SwiftUI
 public struct CategoryChipPicker: View {
     let categories: [String]
     @Binding var selectedCategory: String
+    var isAutoDetected: Bool = false
     var onAddCategory: (String) -> Void
 
     @State private var isAddingNew: Bool = false
@@ -11,25 +12,39 @@ public struct CategoryChipPicker: View {
     public init(
         categories: [String],
         selectedCategory: Binding<String>,
+        isAutoDetected: Bool = false,
         onAddCategory: @escaping (String) -> Void
     ) {
         self.categories = categories
         self._selectedCategory = selectedCategory
+        self.isAutoDetected = isAutoDetected
         self.onAddCategory = onAddCategory
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Категория")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Категория")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.secondary)
 
-            // Category Chips in wrapping or scrollable layout
+                if isAutoDetected {
+                    Text("авто")
+                        .font(.system(size: 10, weight: .medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.accentColor.opacity(0.14))
+                        .foregroundColor(.accentColor)
+                        .cornerRadius(4)
+                }
+            }
+
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
                     ForEach(categories, id: \.self) { category in
                         CategoryChip(
                             title: category,
+                            icon: Self.icon(for: category),
                             isSelected: selectedCategory == category,
                             action: {
                                 selectedCategory = category
@@ -37,7 +52,6 @@ public struct CategoryChipPicker: View {
                         )
                     }
 
-                    // Plus button / Add new category inline
                     if isAddingNew {
                         HStack(spacing: 4) {
                             TextField("Название", text: $newCategoryName)
@@ -68,7 +82,7 @@ public struct CategoryChipPicker: View {
                         Button(action: {
                             isAddingNew = true
                         }) {
-                            Label("Добавить", systemImage: "plus")
+                            Label("Своя", systemImage: "plus")
                                 .font(.system(size: 12, weight: .medium))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
@@ -81,6 +95,7 @@ public struct CategoryChipPicker: View {
                 }
                 .padding(.vertical, 2)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -93,30 +108,48 @@ public struct CategoryChipPicker: View {
             isAddingNew = false
         }
     }
+
+    private static func icon(for category: String) -> String? {
+        switch category.lowercased() {
+        case "фильмы", "movie", "movies": return "film"
+        case "сериалы", "tv", "series": return "tv"
+        case "мультфильмы": return "sparkles.tv"
+        case "аниме", "anime": return "sparkles"
+        case "передачи": return "play.tv"
+        case "музыка", "music": return "music.note"
+        case "игры": return "gamecontroller"
+        case "книги": return "book"
+        case "другое", "other": return "folder"
+        default: return nil
+        }
+    }
 }
 
 struct CategoryChip: View {
     let title: String
+    let icon: String?
     let isSelected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    isSelected
-                        ? Color.accentColor
-                        : Color.secondary.opacity(0.12)
-                )
-                .foregroundColor(isSelected ? .white : .primary)
-                .cornerRadius(14)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1)
-                )
+            HStack(spacing: 5) {
+                if let icon = icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 10))
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(
+                isSelected
+                    ? Color.accentColor
+                    : Color.secondary.opacity(0.12)
+            )
+            .foregroundColor(isSelected ? .white : .primary)
+            .cornerRadius(14)
         }
         .buttonStyle(.plain)
     }

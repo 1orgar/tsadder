@@ -3,36 +3,49 @@ import AppKit
 
 public struct ContentView: View {
     @EnvironmentObject private var appState: AppState
-    @State private var showingSettingsModal: Bool = false
 
     public var body: some View {
         ZStack {
-            if !appState.pendingMagnets.isEmpty {
-                // If there are magnet links to add
-                if let currentMagnet = appState.pendingMagnets.first {
-                    AddTorrentView(
-                        magnetLink: currentMagnet,
-                        onOpenSettings: {
-                            showingSettingsModal = true
-                        },
-                        onClose: {
-                            appState.removeMagnet(currentMagnet)
-                        }
-                    )
-                }
+            if let currentItem = appState.pendingItems.first {
+                AddTorrentView(
+                    item: currentItem,
+                    queuedCount: appState.pendingItems.count,
+                    onOpenSettings: {
+                        appState.showSettings = true
+                    },
+                    onClose: {
+                        appState.removeItem(currentItem)
+                    }
+                )
+                .id(currentItem.id)
             } else {
-                // Default view when app is opened directly: Settings
                 SettingsView(
                     onClose: {
+                        SettingsManager.shared.save()
                         NSApplication.shared.terminate(nil)
                     }
                 )
             }
         }
-        .sheet(isPresented: $showingSettingsModal) {
+        .sheet(isPresented: $appState.showSettings) {
             SettingsView(onClose: {
-                showingSettingsModal = false
+                appState.showSettings = false
             })
         }
+        .alert(
+            "Ошибка открытия ссылки или файла",
+            isPresented: Binding(
+                get: { appState.inputErrorMessage != nil },
+                set: { if !$0 { appState.inputErrorMessage = nil } }
+            ),
+            actions: {
+                Button("ОК", role: .cancel) {
+                    appState.inputErrorMessage = nil
+                }
+            },
+            message: {
+                Text(appState.inputErrorMessage ?? "")
+            }
+        )
     }
 }

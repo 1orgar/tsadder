@@ -19,15 +19,11 @@ public struct MagnetLink: Identifiable, Equatable {
     }
 
     public init?(urlString: String) {
-        guard let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)),
-              url.scheme?.lowercased() == "magnet" else {
-            if urlString.lowercased().hasPrefix("magnet:?") {
-                self.init(rawMagnetString: urlString)
-                return
-            }
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("magnet:?") else {
             return nil
         }
-        self.init(url: url)
+        self.init(rawMagnetString: trimmed)
     }
 
     public init?(url: URL) {
@@ -50,12 +46,10 @@ public struct MagnetLink: Identifiable, Equatable {
         var extractedPoster: String?
 
         for pair in pairs {
-            let parts = pair.components(separatedBy: "=")
-            guard parts.count >= 2 else { continue }
-            let key = parts[0].lowercased()
-            let value = parts.dropFirst().joined(separator: "=")
+            guard let eqIndex = pair.firstIndex(of: "=") else { continue }
+            let key = String(pair[..<eqIndex]).lowercased()
+            let value = String(pair[pair.index(after: eqIndex)...])
 
-            // Decode percent encoding and '+' as space
             let decodedValue = Self.decodeParameter(value)
 
             switch key {
@@ -64,22 +58,33 @@ public struct MagnetLink: Identifiable, Equatable {
             case "xt":
                 let lower = decodedValue.lowercased()
                 if lower.hasPrefix("urn:btih:") {
-                    extractedHash = String(decodedValue.dropFirst("urn:btih:".count))
+                    let rawHash = String(decodedValue.dropFirst("urn:btih:".count))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let normalized = Self.normalizeBTIH(rawHash) {
+                        extractedHash = normalized
+                    }
                 } else if lower.hasPrefix("urn:btmh:") {
-                    extractedHash = String(decodedValue.dropFirst("urn:btmh:".count))
-                } else if extractedHash == nil {
-                    extractedHash = decodedValue
+                    let rawHash = String(decodedValue.dropFirst("urn:btmh:".count))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .lowercased()
+                    if rawHash.count >= 32, rawHash.allSatisfy(\.isHexDigit) {
+                        extractedHash = rawHash
+                    }
                 }
             case "tr":
-                if !decodedValue.isEmpty {
+                if !decodedValue.isEmpty, !extractedTrackers.contains(decodedValue) {
                     extractedTrackers.append(decodedValue)
                 }
             case "xl":
-                if let bytes = Int64(decodedValue) {
+                if let bytes = Int64(decodedValue), bytes > 0 {
                     extractedLength = bytes
                 }
-            case "poster", "poster_url", "cover", "image", "img", "picture":
-                if !decodedValue.isEmpty && (decodedValue.hasPrefix("http://") || decodedValue.hasPrefix("https://") || decodedValue.hasPrefix("data:")) {
+            case "poster", "poster_url", "cover", "image", "img", "picture", "xs_poster":
+                if !decodedValue.isEmpty && (
+                    decodedValue.hasPrefix("http://") ||
+                    decodedValue.hasPrefix("https://") ||
+                    decodedValue.hasPrefix("data:image")
+                ) {
                     extractedPoster = decodedValue
                 }
             default:
@@ -87,14 +92,18 @@ public struct MagnetLink: Identifiable, Equatable {
             }
         }
 
-        let hash = extractedHash ?? UUID().uuidString
+        // Require a valid infoHash — never invent a random UUID
+        guard let hash = extractedHash, !hash.isEmpty else {
+            return nil
+        }
+
         self.infoHash = hash
         self.id = hash
         self.trackers = extractedTrackers
         self.lengthInBytes = extractedLength
         self.posterURL = extractedPoster
 
-        if let name = extractedName, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let name = extractedName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             self.name = name
         } else {
             self.name = "Торрент (\(hash.prefix(8)))"
@@ -107,5 +116,42 @@ public struct MagnetLink: Identifiable, Equatable {
             return decoded
         }
         return withSpaces
+    }
+
+    /// Normalizes a 40-char hex BTIH or 32-char Base32 BTIH to lowercase 40-char hex
+    public static func normalizeBTIH(_ raw: String) -> String? {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.count == 40, cleaned.allSatisfy(\.isHexDigit) {
+            return cleaned.lowercased()
+        }
+        if cleaned.count == 32, let decoded = decodeBase32(cleaned), decoded.count == 20 {
+            return decoded.map { String(format: "%02x", $0) }.joined()
+        }
+        return nil
+    }
+
+    private static func decodeBase32(_ input: String) -> Data? {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        var lookup: [Character: UInt8] = [:]
+        for (i, ch) in alphabet.enumerated() {
+            lookup[ch] = UInt8(i)
+        }
+
+        var buffer: UInt32 = 0
+        var bitsLeft = 0
+        var output = Data()
+
+        for char in input.uppercased() {
+            if char == "=" { break }
+            guard let val = lookup[char] else { return nil }
+            buffer = (buffer << 5) | UInt32(val)
+            bitsLeft += 5
+            if bitsLeft >= 8 {
+                bitsLeft -= 8
+                let byte = UInt8((buffer >> bitsLeft) & 0xFF)
+                output.append(byte)
+            }
+        }
+        return output
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 public struct PosterPickerSheet: View {
     @Binding var selectedPosterURL: String
@@ -7,6 +8,7 @@ public struct PosterPickerSheet: View {
     @State private var searchResults: [PosterResult] = []
     @State private var customURL: String = ""
 
+    private let rawInitialTitle: String
     var onDismiss: () -> Void
 
     public init(
@@ -15,8 +17,10 @@ public struct PosterPickerSheet: View {
         onDismiss: @escaping () -> Void
     ) {
         self._selectedPosterURL = selectedPosterURL
-        let cleaned = PosterSearchService.shared.cleanTitleForSearch(initialTitle)
-        self._searchQuery = State(initialValue: cleaned.isEmpty ? initialTitle : cleaned)
+        self.rawInitialTitle = initialTitle
+        let parsed = PosterSearchService.shared.parseTorrentTitle(initialTitle)
+        let bestInitial = parsed.originalTitle ?? parsed.primaryTitle
+        self._searchQuery = State(initialValue: bestInitial.isEmpty ? initialTitle : bestInitial)
         self.onDismiss = onDismiss
     }
 
@@ -25,22 +29,31 @@ public struct PosterPickerSheet: View {
             // Header & Search Field
             VStack(spacing: 12) {
                 HStack {
-                    Text("Выбор обложки / миниатюры")
+                    Text("Поиск обложки")
                         .font(.headline)
                     Spacer()
+
+                    Button(action: pasteFromClipboard) {
+                        Label("Вставить из буфера", systemImage: "doc.on.clipboard")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
                     Button("Закрыть", action: onDismiss)
                         .buttonStyle(.plain)
                         .foregroundColor(.secondary)
+                        .padding(.leading, 6)
                 }
 
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .foregroundColor(.secondary)
 
-                    TextField("Поиск фильма, сериала или передачи...", text: $searchQuery)
+                    TextField("Название фильма, сериала или аниме (лучше в оригинале или на русском)...", text: $searchQuery)
                         .textFieldStyle(.plain)
                         .onSubmit {
-                            performSearch()
+                            performManualSearch()
                         }
 
                     if !searchQuery.isEmpty {
@@ -51,7 +64,7 @@ public struct PosterPickerSheet: View {
                         .buttonStyle(.plain)
                     }
 
-                    Button("Найти", action: performSearch)
+                    Button("Найти", action: performManualSearch)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                         .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
@@ -69,11 +82,11 @@ public struct PosterPickerSheet: View {
                 if isSearching {
                     VStack(spacing: 12) {
                         ProgressView()
-                        Text("Поиск вариантов постеров...")
+                        Text("Поиск постеров (IMDb, Apple TV, TVMaze)...")
                             .font(.system(size: 12))
                             .foregroundColor(.secondary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 180)
+                    .frame(maxWidth: .infinity, minHeight: 210)
                 } else if searchResults.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "film")
@@ -81,15 +94,15 @@ public struct PosterPickerSheet: View {
                             .foregroundColor(.secondary)
                         Text("Обложек не найдено")
                             .font(.system(size: 13, weight: .medium))
-                        Text("Попробуйте изменить поисковый запрос или вставьте прямую ссылку ниже")
+                        Text("Попробуйте ввести оригинальное название или вставить картинку / ссылку ниже")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 180)
+                    .frame(maxWidth: .infinity, minHeight: 210)
                     .padding(20)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 90, maximum: 110), spacing: 12)], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 98, maximum: 115), spacing: 12)], spacing: 14) {
                         ForEach(searchResults) { result in
                             PosterCard(
                                 result: result,
@@ -117,37 +130,67 @@ public struct PosterPickerSheet: View {
                     TextField("https://.../poster.jpg", text: $customURL)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12))
-
-                    Button("Применить") {
-                        let trimmed = customURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            selectedPosterURL = trimmed
-                            onDismiss()
+                        .onSubmit {
+                            applyCustomURL()
                         }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(customURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    Button("Применить", action: applyCustomURL)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(customURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .padding(14)
             .background(Color(NSColor.windowBackgroundColor))
         }
-        .frame(width: 480, height: 420)
+        .frame(width: 520, height: 460)
         .onAppear {
-            performSearch()
+            performInitialSearch()
         }
     }
 
-    private func performSearch() {
+    private func performInitialSearch() {
+        isSearching = true
+        Task { @MainActor in
+            let results = await PosterSearchService.shared.searchPosters(title: rawInitialTitle, cleanQuery: true)
+            self.searchResults = results
+            self.isSearching = false
+        }
+    }
+
+    private func performManualSearch() {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
 
         isSearching = true
         Task { @MainActor in
-            let results = await PosterSearchService.shared.searchPosters(title: query)
+            // Pass cleanQuery: false so manual user input is NEVER mangled!
+            let results = await PosterSearchService.shared.searchPosters(title: query, cleanQuery: false)
             self.searchResults = results
             self.isSearching = false
+        }
+    }
+
+    private func applyCustomURL() {
+        let trimmed = customURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        selectedPosterURL = trimmed
+        onDismiss()
+    }
+
+    private func pasteFromClipboard() {
+        let pb = NSPasteboard.general
+        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           let firstImg = images.first,
+           let dataURI = ImageDataHelper.makePosterDataURI(from: firstImg) {
+            selectedPosterURL = dataURI
+            onDismiss()
+            return
+        }
+        if let str = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           (str.hasPrefix("http://") || str.hasPrefix("https://") || str.hasPrefix("data:image")) {
+            selectedPosterURL = str
+            onDismiss()
         }
     }
 }
@@ -162,40 +205,56 @@ struct PosterCard: View {
     var body: some View {
         Button(action: onSelect) {
             VStack(spacing: 4) {
-                if let url = URL(string: result.previewURL) {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .empty:
-                            ZStack {
-                                Color.secondary.opacity(0.15)
-                                ProgressView().scaleEffect(0.6)
+                ZStack(alignment: .topTrailing) {
+                    if let url = URL(string: result.previewURL) {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .empty:
+                                ZStack {
+                                    Color.secondary.opacity(0.15)
+                                    ProgressView().controlSize(.small)
+                                }
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                            case .failure:
+                                Color.secondary.opacity(0.2)
+                            @unknown default:
+                                Color.secondary.opacity(0.2)
                             }
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                        case .failure:
-                            Color.secondary.opacity(0.2)
-                        @unknown default:
-                            Color.secondary.opacity(0.2)
                         }
+                        .frame(width: 98, height: 144)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .stroke(
+                                    isSelected ? Color.accentColor : (isHovering ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.2)),
+                                    lineWidth: isSelected ? 2.5 : 1
+                                )
+                        )
                     }
-                    .frame(width: 90, height: 130)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(isSelected ? Color.accentColor : (isHovering ? Color.secondary.opacity(0.5) : Color.clear), lineWidth: isSelected ? 3 : 1)
-                    )
+
+                    if !result.source.isEmpty {
+                        Text(result.source)
+                            .font(.system(size: 8, weight: .semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.68))
+                            .foregroundColor(.white)
+                            .cornerRadius(4)
+                            .padding(4)
+                    }
                 }
 
                 Text(result.title)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
                     .lineLimit(1)
                     .foregroundColor(.primary)
 
                 if let year = result.year {
                     Text(year)
-                        .font(.system(size: 9))
+                        .font(.system(size: 9.5))
                         .foregroundColor(.secondary)
                 }
             }

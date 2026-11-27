@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 public struct PosterView: View {
     @Binding var posterURL: String
     let torrentTitle: String
+    var isAutoSearching: Bool = false
     var onSearchRequested: () -> Void
 
     @State private var isHovering: Bool = false
@@ -15,26 +16,29 @@ public struct PosterView: View {
     public init(
         posterURL: Binding<String>,
         torrentTitle: String,
+        isAutoSearching: Bool = false,
         onSearchRequested: @escaping () -> Void
     ) {
         self._posterURL = posterURL
         self.torrentTitle = torrentTitle
+        self.isAutoSearching = isAutoSearching
         self.onSearchRequested = onSearchRequested
     }
 
     public var body: some View {
         ZStack {
-            // Background / Image
-            if !posterURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               let url = URL(string: posterURL.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            let trimmed = posterURL.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if trimmed.lowercased().hasPrefix("data:image"),
+               let nsImg = ImageDataHelper.decodeDataURI(trimmed) {
+                Image(nsImage: nsImg)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else if !trimmed.isEmpty, let url = URL(string: trimmed) {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .empty:
-                        ZStack {
-                            Color.secondary.opacity(0.15)
-                            ProgressView()
-                                .scaleEffect(0.7)
-                        }
+                        loadingView(label: "Загрузка...")
                     case .success(let image):
                         image
                             .resizable()
@@ -45,6 +49,8 @@ public struct PosterView: View {
                         fallbackPlaceholder()
                     }
                 }
+            } else if isAutoSearching {
+                loadingView(label: "Поиск...")
             } else {
                 fallbackPlaceholder()
             }
@@ -52,13 +58,13 @@ public struct PosterView: View {
             // Hover Controls Overlay
             if isHovering || isTargetedForDrop {
                 ZStack {
-                    Color.black.opacity(0.65)
+                    Color.black.opacity(0.68)
 
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         Button(action: onSearchRequested) {
-                            Label("Поиск", systemImage: "magnifyingglass")
+                            Label("Найти", systemImage: "magnifyingglass")
                                 .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 8)
+                                .frame(maxWidth: .infinity)
                                 .padding(.vertical, 4)
                                 .background(Color.white.opacity(0.2))
                                 .foregroundColor(.white)
@@ -66,13 +72,10 @@ public struct PosterView: View {
                         }
                         .buttonStyle(.plain)
 
-                        Button(action: {
-                            manualURLInput = posterURL
-                            showingManualURLSheet = true
-                        }) {
-                            Label("URL", systemImage: "link")
+                        Button(action: pasteFromClipboard) {
+                            Label("Вставить", systemImage: "doc.on.clipboard")
                                 .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 8)
+                                .frame(maxWidth: .infinity)
                                 .padding(.vertical, 4)
                                 .background(Color.white.opacity(0.2))
                                 .foregroundColor(.white)
@@ -80,27 +83,45 @@ public struct PosterView: View {
                         }
                         .buttonStyle(.plain)
 
-                        if !posterURL.isEmpty {
+                        HStack(spacing: 10) {
                             Button(action: {
-                                posterURL = ""
+                                manualURLInput = posterURL.hasPrefix("data:") ? "" : posterURL
+                                showingManualURLSheet = true
                             }) {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(.red.opacity(0.9))
+                                Image(systemName: "link")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.9))
                             }
                             .buttonStyle(.plain)
-                            .help("Удалить обложку")
+                            .help("Указать прямую ссылку")
+
+                            if !posterURL.isEmpty {
+                                Button(action: {
+                                    posterURL = ""
+                                }) {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(.red.opacity(0.95))
+                                }
+                                .buttonStyle(.plain)
+                                .help("Удалить обложку")
+                            }
                         }
+                        .padding(.top, 2)
                     }
+                    .padding(.horizontal, 8)
                 }
                 .transition(.opacity)
             }
         }
-        .frame(width: 100, height: 145)
+        .frame(width: 104, height: 152)
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(isTargetedForDrop ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: isTargetedForDrop ? 2 : 1)
+                .stroke(
+                    isTargetedForDrop ? Color.accentColor : Color.secondary.opacity(0.25),
+                    lineWidth: isTargetedForDrop ? 2 : 1
+                )
         )
         .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
         .onHover { hovering in
@@ -108,11 +129,24 @@ public struct PosterView: View {
                 isHovering = hovering
             }
         }
-        .onDrop(of: [.url, .utf8PlainText, .fileURL], isTargeted: $isTargetedForDrop) { providers in
+        .onDrop(of: [.fileURL, .image, .url, .utf8PlainText], isTargeted: $isTargetedForDrop) { providers in
             handleDrop(providers: providers)
         }
         .sheet(isPresented: $showingManualURLSheet) {
             manualURLView
+        }
+    }
+
+    private func loadingView(label: String) -> some View {
+        ZStack {
+            Color.secondary.opacity(0.12)
+            VStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(label)
+                    .font(.system(size: 9))
+                    .foregroundColor(.secondary)
+            }
         }
     }
 
@@ -129,9 +163,9 @@ public struct PosterView: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(.secondary)
 
-                Text("Нажмите для поиска")
+                Text("Нажмите или перетащите")
                     .font(.system(size: 8))
-                    .foregroundColor(.secondary.opacity(0.7))
+                    .foregroundColor(.secondary.opacity(0.75))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 4)
             }
@@ -150,6 +184,9 @@ public struct PosterView: View {
             TextField("https://example.com/poster.jpg", text: $manualURLInput)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 340)
+                .onSubmit {
+                    applyManualURL()
+                }
 
             HStack {
                 Button("Отмена") {
@@ -160,34 +197,90 @@ public struct PosterView: View {
                 Spacer()
 
                 Button("Применить") {
-                    posterURL = manualURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                    showingManualURLSheet = false
+                    applyManualURL()
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
-            .padding(.top, 8)
+            .padding(.top, 4)
         }
         .padding(20)
         .frame(width: 380)
     }
 
+    private func applyManualURL() {
+        posterURL = manualURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        showingManualURLSheet = false
+    }
+
+    private func pasteFromClipboard() {
+        let pb = NSPasteboard.general
+        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           let firstImg = images.first,
+           let dataURI = ImageDataHelper.makePosterDataURI(from: firstImg) {
+            posterURL = dataURI
+            return
+        }
+        if let str = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           (str.hasPrefix("http://") || str.hasPrefix("https://") || str.hasPrefix("data:image")) {
+            posterURL = str
+        }
+    }
+
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
         for provider in providers {
-            if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let fileURL: URL? = {
+                        if let data = item as? Data {
+                            return URL(dataRepresentation: data, relativeTo: nil)
+                        }
+                        return item as? URL
+                    }()
+                    if let fileURL = fileURL {
+                        if fileURL.isFileURL {
+                            if let dataURI = ImageDataHelper.makePosterDataURI(fromFileURL: fileURL) {
+                                DispatchQueue.main.async {
+                                    self.posterURL = dataURI
+                                }
+                            }
+                        } else {
+                            DispatchQueue.main.async {
+                                self.posterURL = fileURL.absoluteString
+                            }
+                        }
+                    }
+                }
+                return true
+            } else if provider.canLoadObject(ofClass: NSImage.self) {
+                _ = provider.loadObject(ofClass: NSImage.self) { object, _ in
+                    if let img = object as? NSImage,
+                       let dataURI = ImageDataHelper.makePosterDataURI(from: img) {
+                        DispatchQueue.main.async {
+                            self.posterURL = dataURI
+                        }
+                    }
+                }
+                return true
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     if let url = url {
-                        DispatchQueue.main.async {
-                            self.posterURL = url.absoluteString
+                        if url.isFileURL {
+                            if let dataURI = ImageDataHelper.makePosterDataURI(fromFileURL: url) {
+                                DispatchQueue.main.async { self.posterURL = dataURI }
+                            }
+                        } else {
+                            DispatchQueue.main.async { self.posterURL = url.absoluteString }
                         }
                     }
                 }
                 return true
             } else if provider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier) {
                 _ = provider.loadObject(ofClass: String.self) { text, _ in
-                    if let text = text, text.hasPrefix("http") {
+                    if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       (text.hasPrefix("http://") || text.hasPrefix("https://") || text.hasPrefix("data:image")) {
                         DispatchQueue.main.async {
-                            self.posterURL = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            self.posterURL = text
                         }
                     }
                 }
